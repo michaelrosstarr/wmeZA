@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         wmeZA
-// @namespace    https://github.com/wmeZA
+// @namespace    https://github.com/michaelrosstarr/wmeZA
 // @version      1.0.0
+// @license      MIT
 // @description  A Script specifically for the Waze Community in South Africa
-// @author       wmeZA
+// @author       michaelrosstarr
 // @match        https://www.waze.com/editor*
 // @match        https://www.waze.com/*/editor*
 // @match        https://beta.waze.com/editor*
