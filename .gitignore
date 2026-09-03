@@ -1,0 +1,5 @@
+# Raw source export and generated output for scripts/build-street-addresses.js.
+# Both are far too large to commit (the source is ~350MB, over GitHub's 100MB push limit) -
+# host the generated file externally (e.g. storage.wazesouth.africa) instead.
+Street_Address_Numbers.geojson
+coct-street-address.geojson

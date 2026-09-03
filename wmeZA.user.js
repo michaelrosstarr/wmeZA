@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         wmeZA
 // @namespace    https://github.com/michaelrosstarr/wmeZA
-// @version      1.0.0
+// @version      2026.9.3.40
 // @license      MIT
 // @description  A Script specifically for the Waze Community in South Africa
 // @author       michaelrosstarr
@@ -10,7 +10,9 @@
 // @match        https://beta.waze.com/editor*
 // @match        https://beta.waze.com/*/editor*
 // @run-at       document-idle
-// @grant        none
+// @grant        unsafeWindow
+// @grant        GM_xmlhttpRequest
+// @connect      storage.wazesouth.africa
 // ==/UserScript==
 
 (function () {
@@ -136,6 +138,101 @@
 
   const DEBUG = false;
 
+  const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
+  const OVERLAY_STORAGE_PREFIX = 'wmeZA:overlay:';
+
+  const OVERLAY_LAYERS = [
+    {
+      id: 'coct-speedbumps',
+      label: 'CoCT Speed Bumps',
+      url: 'https://storage.wazesouth.africa/gis-layers/coct-speedbumps.geojson',
+      style: {
+        strokeColor: '#ff6f00',
+        strokeWidth: 2,
+        fillColor: '#ff6f00',
+        fillOpacity: 0.6,
+        pointRadius: 5
+      }
+    },
+    {
+      id: 'coct-pedestrian-crossings',
+      label: 'CoCT Pedestrian Crossings',
+      url: 'https://storage.wazesouth.africa/gis-layers/coct-pedestrian-crossing.geojson',
+      style: {
+        strokeColor: '#1e88e5',
+        strokeWidth: 2,
+        fillColor: '#1e88e5',
+        fillOpacity: 0.6,
+        pointRadius: 5
+      }
+    },
+    {
+      id: 'coct-raised-intersections',
+      label: 'CoCT Raised Intersections',
+      url: 'https://storage.wazesouth.africa/gis-layers/coct-raised-intersections.geojson',
+      style: {
+        strokeColor: '#8e24aa',
+        strokeWidth: 2,
+        fillColor: '#8e24aa',
+        fillOpacity: 0.6,
+        pointRadius: 5
+      }
+    },
+    {
+      id: 'coct-streetnames',
+      label: 'CoCT Street Names',
+      url: 'https://storage.wazesouth.africa/gis-layers/coct-streetnames.geojson',
+      kind: 'viewport',
+      minZoom: 17,
+      styleContext: {
+        getStreetLabel: ({ feature }) => (feature?.properties?.STR_NAME ? `${feature.properties.STR_NAME}` : ''),
+        getStreetColor: ({ feature }) => colorForStreetName(feature?.properties?.STR_NAME || '')
+      },
+      style: {
+        strokeColor: '${getStreetColor}',
+        strokeWidth: 3,
+        strokeOpacity: 0.9,
+        strokeDashstyle: 'dash',
+        label: '${getStreetLabel}',
+        labelAlign: 'cm',
+        labelYOffset: 14,
+        fontColor: '${getStreetColor}',
+        fontSize: '12px',
+        fontWeight: 'bold',
+        labelOutlineColor: '#ffffff',
+        labelOutlineWidth: 4
+      }
+    },
+    {
+      id: 'coct-street-addresses',
+      label: 'CoCT Street Addresses',
+      url: 'https://storage.wazesouth.africa/gis-layers/coct-street-address.geojson',
+      kind: 'viewport',
+      minZoom: 19,
+      styleContext: {
+        getAddressLabel: ({ feature }) => feature?.properties?.label || ''
+      },
+      style: {
+        pointRadius: 3,
+        fillColor: '#43a047',
+        fillOpacity: 0.8,
+        strokeColor: '#2e7d32',
+        strokeWidth: 1,
+        label: '${getAddressLabel}',
+        labelAlign: 'cm',
+        labelYOffset: -12,
+        fontColor: '#2e7d32',
+        fontSize: '11px',
+        fontWeight: 'bold',
+        labelOutlineColor: '#ffffff',
+        labelOutlineWidth: 3
+      }
+    }
+  ];
+
+  const overlayLayerState = new Map();
+
   let sdk = null;
   let categoryNameById = new Map();
 
@@ -218,6 +315,272 @@
 
     debugLog(`No match found in GUIDE_LEVELS_BY_LABEL for "${name}" - no suggestion shown.`);
     return null;
+  }
+
+  // Deterministic name -> color, so every segment/label of the same street always gets the
+  // same color and different streets are (usually) visually distinct from one another.
+  function colorForStreetName(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = (hash * 31 + name.charCodeAt(i)) | 0;
+    }
+    const hue = Math.abs(hash) % 360;
+    return `hsl(${hue}, 75%, 38%)`;
+  }
+
+  function* singlePartGeometries(geometry) {
+    switch (geometry.type) {
+      case 'Point':
+      case 'LineString':
+      case 'Polygon':
+        yield geometry;
+        return;
+      case 'MultiPoint':
+        for (const coordinates of geometry.coordinates) yield { type: 'Point', coordinates };
+        return;
+      case 'MultiLineString':
+        for (const coordinates of geometry.coordinates) yield { type: 'LineString', coordinates };
+        return;
+      case 'MultiPolygon':
+        for (const coordinates of geometry.coordinates) yield { type: 'Polygon', coordinates };
+        return;
+      default:
+        debugLog(`Skipping unsupported overlay geometry type "${geometry.type}".`);
+    }
+  }
+
+  function overlayLayerName(layerId) {
+    return `wmeza-gis-overlay-${layerId}`;
+  }
+
+  function toSdkFeatures(layerName, geoJsonFeatureCollection) {
+    const sdkFeatures = [];
+    (geoJsonFeatureCollection.features || []).forEach((feature, featureIndex) => {
+      if (!feature.geometry) return;
+      let partIndex = 0;
+      for (const geometry of singlePartGeometries(feature.geometry)) {
+        sdkFeatures.push({
+          type: 'Feature',
+          id: `${layerName}-${featureIndex}-${partIndex}`,
+          geometry,
+          properties: feature.properties || {}
+        });
+        partIndex += 1;
+      }
+    });
+    return sdkFeatures;
+  }
+
+  function isOverlayLayerEnabledByDefault(layerId) {
+    try {
+      return localStorage.getItem(OVERLAY_STORAGE_PREFIX + layerId) === 'true';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function saveOverlayLayerEnabled(layerId, enabled) {
+    try {
+      localStorage.setItem(OVERLAY_STORAGE_PREFIX + layerId, String(enabled));
+    } catch (err) {
+      debugLog('Failed to persist overlay layer state', err);
+    }
+  }
+
+  function gmFetchText(url) {
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest !== 'function') {
+        reject(new Error('GM_xmlhttpRequest is not available'));
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300) resolve(res.responseText);
+          else reject(new Error(`HTTP ${res.status}`));
+        },
+        onerror: () => reject(new Error('GM_xmlhttpRequest network error')),
+        ontimeout: () => reject(new Error('GM_xmlhttpRequest timed out'))
+      });
+    });
+  }
+
+  async function fetchGeoJson(url) {
+    // Plain fetch only works when the host sends Access-Control-Allow-Origin - WME pages
+    // can't read cross-origin responses without it, and fetch fails with a generic network
+    // error (not a JSON parse error) even when the body is valid GeoJSON. Fall back to
+    // GM_xmlhttpRequest, which isn't subject to page-context CORS, for hosts that don't.
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json();
+    } catch (err) {
+      debugLog(`Plain fetch failed for ${url} (${err.message}) - trying GM_xmlhttpRequest fallback.`);
+      const text = await gmFetchText(url);
+      return JSON.parse(text);
+    }
+  }
+
+  async function loadOverlayLayerData(layerConfig) {
+    const state = overlayLayerState.get(layerConfig.id);
+    if (state.loaded || state.loading) return;
+
+    state.loading = true;
+    try {
+      const geoJson = await fetchGeoJson(layerConfig.url);
+      const layerName = overlayLayerName(layerConfig.id);
+      const sdkFeatures = toSdkFeatures(layerName, geoJson);
+      sdk.Map.addFeaturesToLayer({ layerName, features: sdkFeatures });
+      state.loaded = true;
+      debugLog(`Loaded ${sdkFeatures.length} overlay feature part(s) into "${layerName}".`);
+    } catch (err) {
+      console.error(`[wmeZA] Failed to load overlay layer "${layerConfig.label}":`, err);
+      sdk.LayerSwitcher.setLayerCheckboxChecked({ name: layerConfig.label, isChecked: false });
+      setOverlayLayerEnabled(layerConfig, false);
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  // Recursively walks a Point/LineString/Polygon geometry's nested coordinate arrays down
+  // to [x, y] pairs, returning a [minX, minY, maxX, maxY] bounding box.
+  function geometryBBox(geometry) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    const visit = (coords) => {
+      if (typeof coords[0] === 'number') {
+        const [x, y] = coords;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      } else {
+        coords.forEach(visit);
+      }
+    };
+    visit(geometry.coordinates);
+
+    return [minX, minY, maxX, maxY];
+  }
+
+  function bboxesIntersect(a, b) {
+    return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  }
+
+  // Only adds the features currently inside the map view to the layer (and only once zoomed
+  // past layerConfig.minZoom), removing ones that scrolled out. Keeps a dataset with tens of
+  // thousands of features from ever having more than a few hundred actually rendered.
+  function refreshViewportLayer(layerConfig) {
+    const state = overlayLayerState.get(layerConfig.id);
+    if (!state.enabled || !state.rawFeatures) return;
+
+    const layerName = overlayLayerName(layerConfig.id);
+
+    if (sdk.Map.getZoomLevel() < layerConfig.minZoom) {
+      if (state.visibleFeatureIds.size > 0) {
+        sdk.Map.removeAllFeaturesFromLayer({ layerName });
+        state.visibleFeatureIds.clear();
+      }
+      return;
+    }
+
+    const extent = sdk.Map.getMapExtent();
+    const nextVisible = state.rawFeatures.filter(({ bbox }) => bboxesIntersect(bbox, extent));
+    const nextIds = new Set(nextVisible.map(({ feature }) => feature.id));
+
+    const idsToRemove = [...state.visibleFeatureIds].filter((id) => !nextIds.has(id));
+    const featuresToAdd = nextVisible
+      .filter(({ feature }) => !state.visibleFeatureIds.has(feature.id))
+      .map(({ feature }) => feature);
+
+    if (idsToRemove.length) sdk.Map.removeFeaturesFromLayer({ layerName, featureIds: idsToRemove });
+    if (featuresToAdd.length) sdk.Map.addFeaturesToLayer({ layerName, features: featuresToAdd });
+
+    state.visibleFeatureIds = nextIds;
+  }
+
+  function refreshAllViewportLayers() {
+    OVERLAY_LAYERS.filter((layer) => layer.kind === 'viewport').forEach(refreshViewportLayer);
+  }
+
+  async function loadViewportLayerData(layerConfig) {
+    const state = overlayLayerState.get(layerConfig.id);
+    if (state.rawFeatures || state.loading) return;
+
+    state.loading = true;
+    try {
+      const geoJson = await fetchGeoJson(layerConfig.url);
+      const layerName = overlayLayerName(layerConfig.id);
+      state.rawFeatures = toSdkFeatures(layerName, geoJson).map((feature) => ({
+        feature,
+        bbox: geometryBBox(feature.geometry)
+      }));
+      debugLog(`Cached ${state.rawFeatures.length} feature part(s) for viewport layer "${layerName}".`);
+      refreshViewportLayer(layerConfig);
+    } catch (err) {
+      console.error(`[wmeZA] Failed to load overlay layer "${layerConfig.label}":`, err);
+      sdk.LayerSwitcher.setLayerCheckboxChecked({ name: layerConfig.label, isChecked: false });
+      setOverlayLayerEnabled(layerConfig, false);
+    } finally {
+      state.loading = false;
+    }
+  }
+
+  function setOverlayLayerEnabled(layerConfig, enabled) {
+    const state = overlayLayerState.get(layerConfig.id);
+    state.enabled = enabled;
+    saveOverlayLayerEnabled(layerConfig.id, enabled);
+
+    if (layerConfig.kind === 'viewport') {
+      if (!enabled) {
+        sdk.Map.removeAllFeaturesFromLayer({ layerName: overlayLayerName(layerConfig.id) });
+        state.visibleFeatureIds.clear();
+      } else if (state.rawFeatures) {
+        refreshViewportLayer(layerConfig);
+      } else {
+        loadViewportLayerData(layerConfig);
+      }
+      return;
+    }
+
+    sdk.Map.setLayerVisibility({ layerName: overlayLayerName(layerConfig.id), visibility: enabled });
+    if (enabled) loadOverlayLayerData(layerConfig);
+  }
+
+  function handleOverlayCheckboxToggle(event) {
+    const layerConfig = OVERLAY_LAYERS.find((layer) => layer.label === event.name);
+    if (!layerConfig) return;
+    setOverlayLayerEnabled(layerConfig, event.checked);
+  }
+
+  function registerOverlayLayers() {
+    OVERLAY_LAYERS.forEach((layerConfig) => {
+      const layerName = overlayLayerName(layerConfig.id);
+      sdk.Map.addLayer({
+        layerName,
+        styleContext: layerConfig.styleContext,
+        styleRules: [{ style: layerConfig.style }],
+        zIndexing: true
+      });
+      // Viewport layers stay visible throughout - what's shown is controlled by which
+      // features are added/removed, not the layer's visibility flag.
+      sdk.Map.setLayerVisibility({ layerName, visibility: layerConfig.kind === 'viewport' });
+      overlayLayerState.set(layerConfig.id, {
+        loaded: false,
+        loading: false,
+        enabled: false,
+        rawFeatures: null,
+        visibleFeatureIds: new Set()
+      });
+
+      const enabledByDefault = isOverlayLayerEnabledByDefault(layerConfig.id);
+      sdk.LayerSwitcher.addLayerCheckbox({ name: layerConfig.label, isChecked: enabledByDefault });
+      if (enabledByDefault) setOverlayLayerEnabled(layerConfig, true);
+    });
   }
 
   function removeToolbar() {
@@ -396,9 +759,18 @@
   }
 
   function init() {
-    sdk = window.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME });
+    sdk = pageWindow.getWmeSdk({ scriptId: SCRIPT_ID, scriptName: SCRIPT_NAME });
 
     loadVenueCategories();
+    registerOverlayLayers();
+
+    sdk.Events.on({
+      eventName: 'wme-layer-checkbox-toggled',
+      eventHandler: handleOverlayCheckboxToggle
+    });
+
+    sdk.Events.on({ eventName: 'wme-map-move-end', eventHandler: refreshAllViewportLayers });
+    sdk.Events.on({ eventName: 'wme-map-zoom-changed', eventHandler: refreshAllViewportLayers });
 
     sdk.Events.on({
       eventName: 'wme-feature-editor-opened',
@@ -423,9 +795,9 @@
     });
   }
 
-  if (window.SDK_INITIALIZED) {
-    window.SDK_INITIALIZED.then(init);
+  if (pageWindow.SDK_INITIALIZED) {
+    pageWindow.SDK_INITIALIZED.then(init);
   } else {
-    console.error('[wmeZA] window.SDK_INITIALIZED not found - the WME SDK is unavailable on this page.');
+    console.error('[wmeZA] SDK_INITIALIZED not found - the WME SDK is unavailable on this page.');
   }
 })();
