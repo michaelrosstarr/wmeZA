@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         wmeZA
 // @namespace    https://github.com/michaelrosstarr/wmeZA
-// @version      2026.9.3.40
+// @version      2026.9.3.42
 // @license      MIT
 // @description  A Script specifically for the Waze Community in South Africa
 // @author       michaelrosstarr
@@ -183,7 +183,6 @@
       id: 'coct-streetnames',
       label: 'CoCT Street Names',
       url: 'https://storage.wazesouth.africa/gis-layers/coct-streetnames.geojson',
-      kind: 'viewport',
       minZoom: 17,
       styleContext: {
         getStreetLabel: ({ feature }) => (feature?.properties?.STR_NAME ? `${feature.properties.STR_NAME}` : ''),
@@ -208,7 +207,6 @@
       id: 'coct-street-addresses',
       label: 'CoCT Street Addresses',
       url: 'https://storage.wazesouth.africa/gis-layers/coct-street-address.geojson',
-      kind: 'viewport',
       minZoom: 19,
       styleContext: {
         getAddressLabel: ({ feature }) => feature?.properties?.label || ''
@@ -223,6 +221,30 @@
         labelAlign: 'cm',
         labelYOffset: -12,
         fontColor: '#2e7d32',
+        fontSize: '11px',
+        fontWeight: 'bold',
+        labelOutlineColor: '#ffffff',
+        labelOutlineWidth: 3
+      }
+    },
+    {
+      id: 'ethekwini-street-addresses',
+      label: 'eThekwini Street Addresses',
+      url: 'https://storage.wazesouth.africa/gis-layers/ethekwini-street-address.geojson',
+      minZoom: 19,
+      styleContext: {
+        getAddressLabel: ({ feature }) => feature?.properties?.label || ''
+      },
+      style: {
+        pointRadius: 3,
+        fillColor: '#1e88e5',
+        fillOpacity: 0.8,
+        strokeColor: '#1565c0',
+        strokeWidth: 1,
+        label: '${getAddressLabel}',
+        labelAlign: 'cm',
+        labelYOffset: -12,
+        fontColor: '#1565c0',
         fontSize: '11px',
         fontWeight: 'bold',
         labelOutlineColor: '#ffffff',
@@ -422,27 +444,6 @@
     }
   }
 
-  async function loadOverlayLayerData(layerConfig) {
-    const state = overlayLayerState.get(layerConfig.id);
-    if (state.loaded || state.loading) return;
-
-    state.loading = true;
-    try {
-      const geoJson = await fetchGeoJson(layerConfig.url);
-      const layerName = overlayLayerName(layerConfig.id);
-      const sdkFeatures = toSdkFeatures(layerName, geoJson);
-      sdk.Map.addFeaturesToLayer({ layerName, features: sdkFeatures });
-      state.loaded = true;
-      debugLog(`Loaded ${sdkFeatures.length} overlay feature part(s) into "${layerName}".`);
-    } catch (err) {
-      console.error(`[wmeZA] Failed to load overlay layer "${layerConfig.label}":`, err);
-      sdk.LayerSwitcher.setLayerCheckboxChecked({ name: layerConfig.label, isChecked: false });
-      setOverlayLayerEnabled(layerConfig, false);
-    } finally {
-      state.loading = false;
-    }
-  }
-
   // Recursively walks a Point/LineString/Polygon geometry's nested coordinate arrays down
   // to [x, y] pairs, returning a [minX, minY, maxX, maxY] bounding box.
   function geometryBBox(geometry) {
@@ -480,7 +481,7 @@
 
     const layerName = overlayLayerName(layerConfig.id);
 
-    if (sdk.Map.getZoomLevel() < layerConfig.minZoom) {
+    if (sdk.Map.getZoomLevel() < (layerConfig.minZoom || 0)) {
       if (state.visibleFeatureIds.size > 0) {
         sdk.Map.removeAllFeaturesFromLayer({ layerName });
         state.visibleFeatureIds.clear();
@@ -504,7 +505,7 @@
   }
 
   function refreshAllViewportLayers() {
-    OVERLAY_LAYERS.filter((layer) => layer.kind === 'viewport').forEach(refreshViewportLayer);
+    OVERLAY_LAYERS.forEach(refreshViewportLayer);
   }
 
   async function loadViewportLayerData(layerConfig) {
@@ -535,20 +536,14 @@
     state.enabled = enabled;
     saveOverlayLayerEnabled(layerConfig.id, enabled);
 
-    if (layerConfig.kind === 'viewport') {
-      if (!enabled) {
-        sdk.Map.removeAllFeaturesFromLayer({ layerName: overlayLayerName(layerConfig.id) });
-        state.visibleFeatureIds.clear();
-      } else if (state.rawFeatures) {
-        refreshViewportLayer(layerConfig);
-      } else {
-        loadViewportLayerData(layerConfig);
-      }
-      return;
+    if (!enabled) {
+      sdk.Map.removeAllFeaturesFromLayer({ layerName: overlayLayerName(layerConfig.id) });
+      state.visibleFeatureIds.clear();
+    } else if (state.rawFeatures) {
+      refreshViewportLayer(layerConfig);
+    } else {
+      loadViewportLayerData(layerConfig);
     }
-
-    sdk.Map.setLayerVisibility({ layerName: overlayLayerName(layerConfig.id), visibility: enabled });
-    if (enabled) loadOverlayLayerData(layerConfig);
   }
 
   function handleOverlayCheckboxToggle(event) {
@@ -566,9 +561,9 @@
         styleRules: [{ style: layerConfig.style }],
         zIndexing: true
       });
-      // Viewport layers stay visible throughout - what's shown is controlled by which
-      // features are added/removed, not the layer's visibility flag.
-      sdk.Map.setLayerVisibility({ layerName, visibility: layerConfig.kind === 'viewport' });
+      // Layers stay visible throughout - what's shown is controlled by which
+      // features are added/removed (viewport-clipped), not the layer's visibility flag.
+      sdk.Map.setLayerVisibility({ layerName, visibility: true });
       overlayLayerState.set(layerConfig.id, {
         loaded: false,
         loading: false,

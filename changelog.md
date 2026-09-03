@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [2026.9.3.42] - 2026-09-03
+
+### Added
+- eThekwini Street Addresses GIS overlay layer, rendered as labelled points the same way as CoCT Street Addresses (viewport-windowed, `minZoom: 19`), using a blue color scheme to stay visually distinct from the CoCT layer.
+
+## [2026.9.3.41] - 2026-09-03
+
+### Changed
+- All GIS overlay layers (Speed Bumps, Pedestrian Crossings, Raised Intersections) now use the same viewport-windowed rendering as Street Names/Street Addresses: each dataset is fetched once and cached in memory, but only the features inside the current map view are added to the map, refreshing on pan/zoom. Previously these three layers loaded their entire dataset onto the map at once.
+
 ## [2026.9.3.40] - 2026-09-03
 
 ### Added
