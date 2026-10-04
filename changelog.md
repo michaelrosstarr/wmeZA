@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [2026.10.5.44] - 2026-10-05
+
+### Added
+- Segment checks toolbar: selecting a single SA segment shows a "wmeZA segment checks" box in the edit panel with:
+  - **GIS name check** (Cape Town): compares the segment's name with the City of Cape Town street name running along it. Shows ✓ on a match, a warning with the GIS name on a mismatch or when the segment has no name, and a Copy button for the GIS name. Street types (Rd, St, Ave, Weg, …) and bracketed routes (`Main Reef Rd (R41 W)`) are ignored when comparing. Nothing is renamed automatically.
+  - **Speed limit and route checks**: missing speed limits per direction (a warning on Freeways, Highways and Ramps; a note elsewhere, since the SA guide says to leave limits blank until confirmed), limits outside a sane range for the road type or not a multiple of 10, Freeways/Major Highways with no N/R/M route in their names, malformed routes (`N-1`, `r 300` → `N1`, `R300`), and routes on a lower road type than the guide expects (e.g. an N route on a Primary Street).
+  - **GIS house numbers** (Cape Town and eThekwini): finds municipal address points for the segment's street within 40 m (skipping numbers the segment already has, and points closer to another segment of the same street) and offers "Add N house numbers from CoCT GIS". Each number is placed at its GIS point so WME works out the side. Needs zoom 17+, and is limited to 200 at a time.
+- `wmeZA Segment Checks` map layer (Layers panel): at zoom 17+, highlights segments in view with a GIS name mismatch (red), a missing name where GIS has one (orange), or a speed limit/route warning (purple). It refreshes on pan, after edits and after undo.
+
+### Changed
+- GIS datasets can now be loaded for the segment checks without switching their overlay layer on. The toolbar asks before downloading street name or address data (loaded once per session). The Segment Checks layer loads street names automatically.
+
+## [2026.10.4.43] - 2026-10-04
+
+### Added
+- Bulk lock levels: selecting several places now shows "Apply suggested locks to N places", which sets each place to its own suggested level (capped at your editor rank, and never lowering an existing lock).
+- `@updateURL` / `@downloadURL` so script managers pick up new versions automatically.
+
+### Changed
+- Places with several categories are now suggested the highest lock level across all of them (e.g. Gas Station + Convenience Store → Level 3), instead of only checking the first category.
+- GIS overlay layers are indexed into a 0.01° spatial grid when loaded, so panning only checks features near the view instead of scanning the whole dataset. Pan/zoom refreshes are also debounced (150 ms).
+
+### Fixed
+- Removed fuzzy substring category matching, which gave wrong suggestions (e.g. Parking Lot matched "park" and was suggested Level 3). Parking Lot is now explicitly Level 1, and US-spelled WME category names (Religious Center, Convention / Event Center, Organization or Association, Kindergarden) are mapped explicitly.
+
 ## [2026.9.3.42] - 2026-09-03
 
 ### Added
