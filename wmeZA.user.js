@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         wmeZA
 // @namespace    https://github.com/michaelrosstarr/wmeZA
-// @version      2026.10.5.44
+// @version      2026.10.17.45
 // @license      MIT
 // @description  A Script specifically for the Waze Community in South Africa
 // @author       michaelrosstarr
@@ -298,6 +298,8 @@
   const HOUSE_NUMBER_SEARCH_METERS = 40;
   const HOUSE_NUMBER_MAX_CANDIDATES = 200;
   const HOUSE_NUMBER_MIN_ZOOM = 17;
+  // House-number buttons are hidden for now; set to true to bring them back.
+  const HOUSE_NUMBERS_ENABLED = false;
 
   const ROAD_TYPE = {
     STREET: 1,
@@ -1608,7 +1610,7 @@
     const parts = [
       buildGisNameLine(names, gisNameCheck(segment, names)),
       buildIssuesBlock(segmentIssues(segment, names)),
-      buildHouseNumberLine(segment, names)
+      HOUSE_NUMBERS_ENABLED && buildHouseNumberLine(segment, names)
     ].filter(Boolean);
     if (!parts.length) return;
 

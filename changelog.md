@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [2026.10.17.45] - 2026-10-17
+
+### Changed
+- The GIS house-number buttons are hidden from the segment checks toolbar for now (`HOUSE_NUMBERS_ENABLED = false`).
+
 ## [2026.10.5.44] - 2026-10-05
 
 ### Added
