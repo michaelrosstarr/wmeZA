@@ -55,7 +55,7 @@
     'garage / automotive shop': 1, garage: 1, 'automotive shop': 1,
     'car wash': 1,
     'charging station': 3,
-    'gas station': 3,
+    'gas station': 4,
     'train station': 2,
     'bus station': 2,
     'subway station': 2,
